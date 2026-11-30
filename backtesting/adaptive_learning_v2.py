@@ -51,7 +51,8 @@ def dataset(directory):
         distance=atr.clip(lower=.05)
         # Conservative fixed-size feasibility screen using historical research assumptions.
         risk=distance*1744*.01
-        eligible=contiguous & future_ok & (risk<=5) & (distance>spread+.02)
+        eligible=contiguous & future_ok & (distance>spread+.02)
+        z["risk_eligible"]=(risk<=5) & (distance>spread+.02)
         stop=entry-side*distance
         target=entry+side*distance*2
         outcome=np.zeros(len(f),dtype=int)
@@ -78,9 +79,9 @@ def run(directory,output):
     train=d[d.label_end<a]
     valid=d[(d.time>=a)&(d.label_end<b)]
     test=d[d.time>=b]
-    features=[c for c in d if c not in ("time","label_end","label")]
+    features=[c for c in d if c not in ("time","label_end","label","risk_eligible")]
     if any(len(s)<100 or s.label.nunique()!=2 for s in (train,valid,test)):
-        return {"status":"insufficient_risk_eligible_examples","rows":[len(train),len(valid),len(test)],"note":"No model saved; risk screen retained."}
+        return {"status":"insufficient_research_examples","rows":[len(train),len(valid),len(test)],"note":"No model saved; insufficient research examples."}
     candidates=[]
     for depth in (4,8,12):
         model=RandomForestClassifier(n_estimators=100,max_depth=depth,min_samples_leaf=30,class_weight="balanced",random_state=42,n_jobs=-1)
@@ -92,7 +93,7 @@ def run(directory,output):
     output=Path(output)
     output.mkdir(parents=True,exist_ok=True)
     joblib.dump({"model":model,"features":features,"status":"research_only"},output/"candidate.joblib")
-    report={"status":"research_only","rows":[len(train),len(valid),len(test)],"depth":depth,"validation_balanced_accuracy":score,"test_balanced_accuracy":balanced_accuracy_score(test.label,model.predict(test[features])),"test_target_rate":float(test.label.mean()),"high_score_count":int(chosen.sum()),"high_score_target_rate":float(test.label[chosen].mean()) if chosen.any() else None,"feature_importance":dict(zip(features,map(float,model.feature_importances_))),"note":"Independent hypothetical setups, not portfolio backtest. Fixed R500 risk screen, .01 lots, approximate spread/slippage, no commission, margin or news. Scores not calibrated. Test period previously used for other research. No orders or promotion."}
+    report={"status":"research_only","rows":[len(train),len(valid),len(test)],"depth":depth,"validation_balanced_accuracy":score,"test_balanced_accuracy":balanced_accuracy_score(test.label,model.predict(test[features])),"test_target_rate":float(test.label.mean()),"high_score_count":int(chosen.sum()),"risk_eligible_rows":[int(s.risk_eligible.sum()) for s in (train,valid,test)],"high_score_risk_eligible_count":int((chosen & test.risk_eligible.to_numpy()).sum()),"high_score_target_rate":float(test.label[chosen].mean()) if chosen.any() else None,"feature_importance":dict(zip(features,map(float,model.feature_importances_))),"note":"Independent hypothetical setups, not portfolio backtest. Learning is independent of capital; separate approximate R500 risk eligibility diagnostic at .01 lots, approximate spread/slippage, no commission, margin or news. Scores not calibrated. Test period previously used for other research. No orders or promotion."}
     (output/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return report
 
