@@ -44,7 +44,14 @@ def refresh(directory):
                     tmp=Path(handle.name)
                 try:
                     merged.to_csv(tmp,index=False)
-                    tmp.replace(path)
+                    for attempt in range(6):
+                        try:
+                            tmp.replace(path)
+                            break
+                        except PermissionError:
+                            if attempt == 5:
+                                raise
+                            time.sleep(0.5 * (attempt + 1))
                 finally:
                     tmp.unlink(missing_ok=True)
         return {p.stem:n for p,_,n in pending}
@@ -57,12 +64,17 @@ def main():
     p.add_argument("--out",default="learning_history.json")
     p.add_argument("--interval",type=int,default=3600)
     p.add_argument("--watch",action="store_true")
+    p.add_argument("--train-interval",type=int,default=1800)
     a=p.parse_args()
+    if a.train_interval<60: p.error("Training interval must be at least 60 seconds")
+    next_train=0.0
     if a.interval<60: p.error("Minimum interval is 60 seconds")
     while True:
         try:
             print(json.dumps({"new_candles":refresh(a.directory)},indent=2),flush=True)
-            print(json.dumps(cycle(a.directory,a.out),indent=2),flush=True)
+            if not a.watch or time.monotonic()>=next_train:
+                print(json.dumps(cycle(a.directory,a.out),indent=2),flush=True)
+                next_train=time.monotonic()+a.train_interval
         except Exception as exc:
             if not a.watch: raise
             print(f"Refresh or learning failed: {exc}",flush=True)
