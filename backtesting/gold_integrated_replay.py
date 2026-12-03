@@ -1,4 +1,4 @@
-"""Offline research, never sends orders. Resampled UTC bars are approximations."""
+"""Offline research, never sends orders. Uses separate broker candles with conservative completion times."""
 import argparse,json
 from pathlib import Path
 import pandas as pd
@@ -12,12 +12,18 @@ def run(path, specs, balance=500., virtual=True, managed=True, timeframe='M5'):
     d=d.sort_values("timestamp").set_index("timestamp")
     if d.index.has_duplicates:
         raise ValueError("Duplicate timestamps")
-    cols=["open","high","low","close"]
     rules={"W1":"7D","D1":"1D","H4":"4h","H1":"1h","M15":"15min","M5":"5min","M1":"1min"}
     frames={}
     for tf,rule in rules.items():
-        f=d.resample(rule,origin="epoch",label="right",closed="left").agg(dict(open="first",high="max",low="min",close="last")).dropna()
+        f=pd.read_csv(Path(path).parent / f"XAUUSD_{tf}.csv")
+        f["timestamp"]=pd.to_datetime(f.timestamp,utc=True)
+        f=f.sort_values("timestamp").set_index("timestamp")
+        if f.index.has_duplicates or len(f)<20:
+            raise ValueError(f"Invalid or insufficient {tf} history")
+        f.index=f.index+pd.Timedelta(rule)
         frames[tf]=f
+    evaluated=0
+    warmup_skips=0
     factor=float(specs["zar_per_price_unit_per_lot"])
     fee=float(specs["commission_zar_per_lot_per_side"])
     slip=max(.01,float(specs["slippage"]))
@@ -50,7 +56,7 @@ def run(path, specs, balance=500., virtual=True, managed=True, timeframe='M5'):
             else:
                 pos=(q,lot,opened,initial_risk,total)
             continue
-        if i<300 or t.minute%5 or entries>=10 or balance<=day_start*.95 or balance<=0:
+        if i<300 or (timeframe=="M5" and t.minute%5) or entries>=10 or balance<=day_start*.95 or balance<=0:
             continue
         if not (8<=ny.hour<16 or 8<=t.tz_convert("Europe/London").hour<16):
             continue
@@ -58,7 +64,9 @@ def run(path, specs, balance=500., virtual=True, managed=True, timeframe='M5'):
             continue
         datasets={tf:f.loc[:t].tail(100) for tf,f in frames.items()}
         if any(len(f)<20 for f in datasets.values()):
+            warmup_skips+=1
             continue
+        evaluated+=1
         report=analyse_gold("XAUUSD",datasets)
         candidate=report["entry_candidates"][timeframe]
         if not candidate:
@@ -92,22 +100,22 @@ def run(path, specs, balance=500., virtual=True, managed=True, timeframe='M5'):
         else:
             pos=(q,lot,t,risk*lot,total)
     gains=sum(max(0,x["pnl"]) for x in trades); losses=sum(max(0,-x["pnl"]) for x in trades)
-    return dict(status="research_only",virtual=virtual,starting_balance=start,ending_realized_balance=balance,signals=signals,closed=len(trades),win_rate=sum(x["pnl"]>0 for x in trades)/len(trades) if trades else None,profit_factor=gains/losses if losses else None,max_closed_drawdown_pct=dd,max_consecutive_losses=worst,rejected=rejected,open_at_end=pos is not None,trades=trades)
+    return dict(status="research_only",evaluated=evaluated,warmup_skips=warmup_skips,virtual=virtual,starting_balance=start,ending_realized_balance=balance,signals=signals,closed=len(trades),win_rate=sum(x["pnl"]>0 for x in trades)/len(trades) if trades else None,profit_factor=gains/losses if losses else None,max_closed_drawdown_pct=dd,max_consecutive_losses=worst,rejected=rejected,open_at_end=pos is not None,trades=trades)
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--data",default="market_data/scalping/XAUUSD_M1.csv")
+    p.add_argument("--data",default="market_data/gold_validation/XAUUSD_M1.csv")
     p.add_argument("--specs",default="broker_specs.json")
-    p.add_argument("--out",default="gold_context_replay.json")
+    p.add_argument("--out",default="gold_integrated_report.json")
     p.add_argument("--validation-start",required=True)
     p.add_argument("--test-start",required=True)
     a=p.parse_args()
     specs=json.loads(Path(a.specs).read_text(encoding="utf-8-sig"))["XAUUSD"]
     results={f"{tf}_{mode}":run(a.data,specs,500.,True,mode=="managed",tf) for tf in ("M1","M5") for mode in ("managed","fixed")}
     models={k:[(x["entry_time"],x["time"],x["net_R"]) for x in v["trades"]] for k,v in results.items()}
-    selection=select_model(models,a.validation_start,a.test_start)
+    selection=select_model(models,str(pd.to_datetime(a.validation_start,utc=True)),str(pd.to_datetime(a.test_start,utc=True)))
     results={"models":results,"selection":selection,"execution_ready":False}
     Path(a.out).write_text(json.dumps(results,indent=2))
-    print(json.dumps(selection,indent=2))
+    print(json.dumps({"selection":selection,"models":{k:{x:y for x,y in v.items() if x!="trades"} for k,v in results["models"].items()}},indent=2))
 if __name__=="__main__":
     main()
