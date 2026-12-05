@@ -42,6 +42,12 @@ def assess(frames, now):
     return {"direction":side,"entry":price,"stop":stop,"target":price+(2*risk if side=="BUY" else -2*risk),"reason":"Aligned sweep and local structure break","execution":"disabled: research only"}
 
 def main():
+    import argparse
+    from pathlib import Path
+    from market_data.forex_factory_calendar import Archive, DEFAULT_DB
+    p=argparse.ArgumentParser()
+    p.add_argument("--calendar-db",default=DEFAULT_DB)
+    a=p.parse_args()
     import MetaTrader5 as mt5
     if not mt5.initialize():
         raise RuntimeError(mt5.last_error())
@@ -64,7 +70,13 @@ def main():
                 frames[tf]=f
             bar=str(frames["M1"].timestamp.iloc[-1])
             if bar!=last:
-                result=assess(frames,datetime.now(timezone.utc))
+                now=datetime.now(timezone.utc)
+                try:
+                    news=Archive(a.calendar_db).status(now) if Path(a.calendar_db).is_file() else {"allowed":False,"reason":"calendar_missing"}
+                except Exception:
+                    news={"allowed":False,"reason":"calendar_unavailable"}
+                result=assess(frames,now) if news["allowed"] else {"direction":"WAIT","reason":news["reason"]}
+                result["news"]=news
                 result.update(symbol=symbol,candle=bar,balance=a.balance,equity=a.equity,risk_budget=max(0,min(a.balance,a.equity)*.01),execution="disabled: research only")
                 print(json.dumps(result),flush=True)
                 last=bar
