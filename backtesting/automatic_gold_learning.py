@@ -65,9 +65,13 @@ def main():
     p.add_argument("--interval",type=int,default=3600)
     p.add_argument("--watch",action="store_true")
     p.add_argument("--train-interval",type=int,default=1800)
+    p.add_argument("--calendar",action="store_true",help="Collect Forex Factory and study gold releases")
+    p.add_argument("--calendar-db",default="market_data/calendar/forex_factory.sqlite")
+    p.add_argument("--calendar-out",default="forex_factory_research.json")
     a=p.parse_args()
     if a.train_interval<60: p.error("Training interval must be at least 60 seconds")
     next_train=0.0
+    next_calendar=0.0
     if a.interval<60: p.error("Minimum interval is 60 seconds")
     while True:
         try:
@@ -78,6 +82,14 @@ def main():
         except Exception as exc:
             if not a.watch: raise
             print(f"Refresh or learning failed: {exc}",flush=True)
+        if a.calendar and (not a.watch or time.monotonic()>=next_calendar):
+            next_calendar=time.monotonic()+1800
+            try:
+                from market_data.forex_factory_calendar import cycle as calendar_cycle
+                print(json.dumps({"forex_factory":calendar_cycle(a.directory,a.calendar_db,a.calendar_out)},indent=2),flush=True)
+            except Exception as exc:
+                if not a.watch: raise
+                print(f"Calendar research failed: {exc}",flush=True)
         if not a.watch: break
         time.sleep(a.interval)
 
