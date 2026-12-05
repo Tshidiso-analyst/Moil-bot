@@ -218,6 +218,23 @@ def map_structure(m1, bars, minutes):
     return events,protected
 
 
+def filter_news(m1, sig, timeline):
+    """Remove entries without point-in-time coverage; exits stay structural."""
+    if timeline is None:
+        return sig, {"news_guard_disabled": True}
+    sig=sig.copy()
+    counts=Counter()
+    for j in np.flatnonzero(sig):
+        if j+1>=len(m1):
+            sig[j]=0
+            continue
+        status=timeline.status(m1.index[j+1].to_pydatetime())
+        counts[status["reason"]]+=1
+        if not status["allowed"]:
+            sig[j]=0
+    return sig,dict(counts)
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--data",default="market_data/gold_validation/XAUUSD_M1.csv")
@@ -225,6 +242,7 @@ def main():
     p.add_argument("--out",default="gold_v9_report.json")
     p.add_argument("--validation-start",default="2026-10-01")
     p.add_argument("--test-start",default="2026-11-01")
+    p.add_argument("--calendar-db",help="Point-in-time Forex Factory archive; missing coverage blocks entries")
     a=p.parse_args()
     folder=Path(a.data).parent
     d=load_bars(a.data,spread=True)
@@ -233,6 +251,10 @@ def main():
          for tf,minutes in (("H1",60),("M15",15))]
     specs=json.loads(Path(a.specs).read_text(encoding="utf-8-sig"))["XAUUSD"]
     book,biases=zone_context(d.index,htf)
+    timeline=None
+    if a.calendar_db:
+        from market_data.forex_factory_calendar import Archive
+        timeline=Archive(a.calendar_db).timeline((d.index[-1]+MINUTE).to_pydatetime())
     # Current M5 bars outside the M1 simulation range are unnecessary.
     m5=m5.loc[(m5.index>=d.index[0]-pd.Timedelta(hours=3)) & (m5.index<=d.index[-1])]
     m5book,m5bias=zone_context(m5.index,htf)
@@ -245,7 +267,8 @@ def main():
             family=f"{tf}_{'aligned' if aligned else 'zone_reversal'}"
             seq,counts=scan_sequences(bars,zones,bias,minutes,aligned=aligned)
             sig,plans,details,mapped=map_entries(d,seq,book)
-            diagnostic[family]=dict(counts,**mapped)
+            sig,news=filter_news(d,sig,timeline)
+            diagnostic[family]=dict(counts,**mapped,news=news)
             print(family,diagnostic[family],flush=True)
             for rr in (1.5,2.0):
                 for balance,virtual in ((500,True),(500,False),(1000,False)):
@@ -265,9 +288,10 @@ def main():
     report=dict(models=models,selection=select_model(broker_selection,validation,test),
                 virtual_selection=select_model(virtual_selection,validation,test),
                 diagnostics=diagnostic,target_balance=5000,execution_ready=False,
+                news_guard="point_in_time" if timeline is not None else "not_enabled",
                 entry_policy="Confirmed HTF zone sweep, displacement BOS, first BOS/FVG retest; next M1 open.",
                 exit_policy="V8 structure management, with M1 or M5 BOS matching setup timeframe; no time limit.",
-                limitations="Previously inspected data; fixed FX, OHLC spread/slippage approximation, no margin, news, swap or tick chronology. Zone-reversal variant does not require H1 trend alignment. Virtual sizing not executable. End-of-history liquidation artificial.")
+                limitations="Previously inspected data; fixed FX, OHLC spread/slippage approximation, no margin, swap or tick chronology. News guard optional; no historical coverage inferred. Zone-reversal variant does not require H1 trend alignment. Virtual sizing not executable. End-of-history liquidation artificial.")
     Path(a.out).write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps({**report,"models":{k:{a:b for a,b in v.items() if a!="trades"} for k,v in models.items()}},indent=2))
 
