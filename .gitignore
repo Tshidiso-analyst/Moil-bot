@@ -55,3 +55,7 @@ knowledge/videos/processed_knowledge.json
 
 # GitHub App credentials
 gha-creds-*.json
+
+# Local economic calendar research
+market_data/calendar/
+forex_factory_research.json
