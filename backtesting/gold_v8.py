@@ -22,7 +22,7 @@ def signals(d):
         "fvg_retest":side((l.shift()>h.shift(3))&(l<=l.shift())&(c>l.shift())&(c>o),(h.shift()<l.shift(3))&(h>=h.shift())&(c<h.shift())&(c<o))
     },atr
 
-def structure_events(d):
+def structure_events(d, minutes=1):
     """Strict 2-left/2-right M1 swings, known only on confirmation close.
     A BOS consumes its swing; the intervening swing is a protected level.
     """
@@ -31,7 +31,7 @@ def structure_events(d):
     protected = np.full(len(d), np.nan)
     last_high = last_low = None
     for i in range(4, len(d)):
-        if d.index[i]-d.index[i-4] == pd.Timedelta(minutes=4):
+        if d.index[i]-d.index[i-4] == pd.Timedelta(minutes=4*minutes):
             j=i-2
             if high[j]>max(high[i-4:j].max(),high[j+1:i+1].max()):
                 last_high=(j,high[j])
