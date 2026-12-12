@@ -1319,6 +1319,15 @@ def nav_icon(name: str) -> str:
 
 
 def connection_form(message: str = "") -> str:
+    if CLOUD_MODE:
+        return """
+        <div class="card">
+            <h2>Cloud research mode</h2>
+            <p class="muted">MT5 connections and order execution are disabled.
+            Use the local Windows terminal for read-only account access.
+            Do not enter broker credentials on this hosted dashboard.</p>
+        </div>
+        """
     message_html = ""
 
     if message:
@@ -2457,7 +2466,7 @@ class MoilBotHandler(BaseHTTPRequestHandler):
             page = layout(
                 "Connection",
                 connection_form(
-                    f"Connection error: {exc}"
+                    "MT5 connection failed. Check the local terminal and account settings."
                 ),
                 "Overview",
             )
